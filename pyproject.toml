@@ -1,0 +1,21 @@
+[project]
+name = "f1-bigdata-project"
+version = "0.1.0"
+description = "End-to-end Formula 1 Medallion Lakehouse pipeline on Onyxia (S3, PySpark, Apache Iceberg, dbt, DuckDB)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.35.0",
+    "duckdb>=1.1.0",
+    "dbt-duckdb>=1.9.0",
+    "matplotlib>=3.9.0",
+    "pandas>=2.2.0",
+    "pyarrow>=17.0.0",
+    "pyspark>=3.5.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.7.0",
+]

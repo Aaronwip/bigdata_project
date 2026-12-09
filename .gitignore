@@ -1,0 +1,46 @@
+# Course materials & instructions (NEVER commit)
+course_content/
+ECE Final Project Instructions gr123.md
+
+# Data & local S3 simulation artifacts
+data/
+local_s3/
+*.csv
+*.parquet
+*.duckdb
+*.duckdb.wal
+init.sql
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# dbt
+src/dbt/**/target/
+src/dbt/**/dbt_packages/
+src/dbt/**/logs/
+
+# Spark / Iceberg local scratch
+spark-warehouse/
+metastore_db/
+derby.log
+
+# LaTeX build artifacts (keep main.tex and final PDF if desired)
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.fls
+report/*.fdb_latexmk
+report/*.synctex.gz
+report/*.bbl
+report/*.blg
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
