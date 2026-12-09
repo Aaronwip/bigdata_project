@@ -14,15 +14,15 @@
 
 ## Dataset
 
-- **Name:** Formula 1 World Championship Dataset (Ergast / Jolpica-F1 relational subset)
-- **URL:** `<TBD — exact Kaggle / Jolpica URL>`
-- **License:** CC0: Public Domain
-- **Download date:** `<TBD — YYYY-MM-DD>`
-- **Raw size:** `<TBD — strictly between 1.00 MB and 5.00 MB>`
+- **Name:** Formula 1 World Championship Dataset (TracingInsights / Ergast relational subset, 1950–2026)
+- **URL:** https://github.com/TracingInsights/RaceData/releases/latest/download/data.zip
+- **License:** CC0 1.0 Universal (Public Domain)
+- **Download date:** 2026-12-09
+- **Raw size:** 3.245 MB (3,244,584 bytes / 3.094 MiB across 8 CSV tables; strictly within 1–5 MB)
 
 ## Problem Statement
 
-This project investigates how strongly starting grid position predicts final race finish and podium probability across Formula 1 circuits and modern regulation eras (V8 2011–2013, Turbo-Hybrid 2014–2021, Ground-Effect 2022–2024). Using an end-to-end Medallion Lakehouse pipeline on Onyxia, we quantify circuit-level overtaking difficulty, pole-to-win conversion, and the correlation between pit-stop strategy (stop count and duration) and net positions gained. Every analytical metric is produced through automated Bronze-to-Gold transformations and independently verified across two query engines (PySpark and DuckDB).
+This project investigates how strongly starting grid position predicts final race finish and podium probability across Formula 1 circuits and modern regulation eras (V8 2011–2013, Turbo-Hybrid 2014–2021, Ground-Effect 2022–2025, 2026 Regulations). Using an end-to-end Medallion Lakehouse pipeline on Onyxia, we quantify circuit-level overtaking difficulty, pole-to-win conversion, and the correlation between pit-stop strategy (stop count and duration) and net positions gained. Every analytical metric is produced through automated Bronze-to-Gold transformations and independently verified across two query engines (PySpark and DuckDB).
 
 ## S3 Paths
 
