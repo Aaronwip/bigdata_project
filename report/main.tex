@@ -133,6 +133,7 @@ Sentinel \texttt{\textbackslash N} strings & 32,848 rows & \texttt{results}: \te
 Pit-lane / non-start \texttt{grid=0} & 1,638 (85 mod.) & \texttt{resultId=21254}: 2012 AUS, \texttt{grid=0, posText=F} & Flagged \texttt{started\_from\_pit\_lane}; excluded from grid-delta averages. \\
 Mixed pit duration / red flags & 831 / 665 / 3 & \texttt{raceId=259}: \texttt{duration="1:09.764"}; 3 \texttt{\textbackslash N} ms & Parsed \texttt{M:SS.mmm} via \texttt{milliseconds}; flagged $>120$\,s holds; quarantined 3 \texttt{\textbackslash N} rows. \\
 DNF missing finish rank & 10,953 (930 mod.) & \texttt{resultId=20794}: 2011 AUS, \texttt{pos=\textbackslash N, Transmission} & Retained \texttt{positionOrder}; derived \texttt{is\_dnf} and \texttt{dnf\_category}. \\
+2025--2026 provider drift & 145 DNF + 20 grid & 2026 \texttt{pos=20, posText=R}; 2025 \texttt{grid=\textbackslash N} & Unified \texttt{is\_dnf} using \texttt{positionText} regex; kept \texttt{grid} nullable. \\
 Shared drives (\texttt{raceId,driverId}) & 176 (0 mod.) & 1950s multi-driver car shares & Preserved \texttt{resultId} as PK in Silver; verified unique (\texttt{raceId,driverId}) in 2011--2026 Gold. \\
 \bottomrule
 \end{tabularx}
