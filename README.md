@@ -7,9 +7,9 @@
 
 ## Prerequisites
 
-- Onyxia `vscode-pyspark` service with image `inseefrlab/onyxia-vscode-pyspark:py3.13.15-spark4.1.1` (`cpu: 2000m`, `memory: 2500Mi`)
-- Onyxia S3 credentials configured (`~/.aws/credentials` `default` profile and `AWS_*` env vars)
-- `uv`, `aws` CLI, `duckdb` CLI, `kubectl` (pre-installed on Onyxia), plus Maven Central access for `org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0`
+- Onyxia `vscode-pyspark` service (`cpu: 2000m`, `memory: 2000Mi`; default Spark 4.3 runs native partitioned Parquet, or use `inseefrlab/onyxia-vscode-pyspark:py3.13.15-spark4.1.1` for Apache Iceberg 1.11.0)
+- Onyxia S3 credentials configured (`AWS_*` env vars or `~/.aws/credentials` `default` profile)
+- `uv`, `aws` CLI, `duckdb`, `kubectl` (pre-installed on Onyxia)
 
 ## Dataset
 
@@ -28,8 +28,7 @@ This project investigates how strongly starting grid position predicts race fini
 Bucket `s3://$KUBERNETES_NAMESPACE` (`s3://user-l-louis-ece`):
 
 - **Raw (Bronze CSVs):** `s3://user-l-louis-ece/f1/bronze/`
-- **Cleaned (Silver Parquet):** `s3://user-l-louis-ece/f1/silver/`
-- **Cleaned (Silver Iceberg Warehouse):** `s3://user-l-louis-ece/f1/warehouse/`
+- **Cleaned (Silver Parquet & Era-Partitioned):** `s3://user-l-louis-ece/f1/silver/` (plus `f1/warehouse/` when Iceberg runs on Spark 4.1)
 - **Quarantine (Invalid pit stops):** `s3://user-l-louis-ece/f1/quarantine/`
 - **Analytical (Gold Parquet):** `s3://user-l-louis-ece/f1/gold/`
 

@@ -94,13 +94,13 @@ Our pipeline implements a cloud-native \textbf{Medallion Lakehouse} (Bronze $\ri
     % Top row: linear Medallion flow
     \node[box] (ingest) {\textbf{1. Ingestion}\\128\,Mi K8s Job /\\S3 Fallback};
     \node[store, right=of ingest] (bronze) {\textbf{S3 Bronze}\\8 Raw CSVs\\(3.245\,MB)};
-    \node[box, right=of bronze] (spark) {\textbf{2. Silver ETL}\\PySpark 4.1 +\\Iceberg 1.11};
-    \node[store, right=of spark] (silver) {\textbf{S3 Silver}\\Parquet + Iceberg\\Warehouse};
-    \node[box, right=of silver] (dbt) {\textbf{3. Gold Marts}\\dbt + DuckDB\\+ 21 SQL Tests};
+    \node[box, right=of bronze] (spark) {\textbf{2. Silver ETL}\\PySpark 4.3\\(\texttt{local[2]}, 768m)};
+    \node[store, right=of spark] (silver) {\textbf{S3 Silver}\\Parquet + Era-\\Partitioned};
+    \node[box, right=of silver] (dbt) {\textbf{3. Gold Marts}\\dbt + DuckDB\\(25/25 PASS)};
 
     % Bottom row: aligned directly under spark, silver, and dbt (zero crossing arrows)
     \node[quar, below=0.55cm of spark] (qnode) {\textbf{S3 Quarantine}\\3 Invalid Pit\\Stop Rows};
-    \node[box, below=0.55cm of silver] (verif) {\textbf{4. Verification}\\DuckDB Gold vs.\\PySpark Iceberg};
+    \node[box, below=0.55cm of silver] (verif) {\textbf{4. Verification}\\DuckDB Gold vs.\\PySpark Silver};
     \node[store, below=0.55cm of dbt] (gold) {\textbf{S3 Gold}\\4 Analytical\\Parquet Marts};
 
     \draw[arr] (ingest) -- (bronze);
@@ -118,27 +118,27 @@ Our pipeline implements a cloud-native \textbf{Medallion Lakehouse} (Bronze $\ri
 
 \textbf{Architecture Walkthrough.}
 (1) \textbf{Ingestion:} \path{k8s/ingest-job.yaml} defines a single-container \path{python:3.12-alpine} Kubernetes \texttt{Job} (128\,Mi limit) that downloads, SHA-256-verifies, and uploads all 8 CSVs to \path{f1/bronze/} using temporary STS credentials from a Kubernetes \texttt{Secret}; when namespace quotas block a second pod, \path{k8s/run_ingest_job.sh} falls back automatically to an in-pod Python upload ($<$40\,MiB RAM).
-(2) \textbf{Bronze $\rightarrow$ Silver:} \path{src/spark/bronze_to_silver.py} reads all 8 CSVs with explicit \texttt{StructType} schemas (\texttt{nullValue="\textbackslash N"}), deduplicates via \texttt{row\_number()}, routes invalid pit-stop rows to \path{f1/quarantine/}, and writes Silver in both plain Parquet (\path{f1/silver/}) and Apache Iceberg (\path{f1_lakehouse.silver.*}, with \texttt{results} partitioned by \texttt{regulation\_era}). \path{iceberg_demo_and_bench.py} validates metadata-only schema evolution (\texttt{ALTER TABLE ADD COLUMN}) and time travel (\texttt{VERSION AS OF}).
-(3) \textbf{Silver $\rightarrow$ Gold:} Our dbt + DuckDB project (\path{src/dbt/}) reads Silver Parquet directly from S3 via \texttt{httpfs}, materializes 4 modern-era Gold marts (2011--2026), runs 18 generic and 3 singular SQL tests, and exports Gold Parquet to \path{f1/gold/}.
-(4) \textbf{Cross-Engine Verification:} \path{src/verify/verify_gold.py} compares dbt/DuckDB Gold Parquet against an independent PySpark Iceberg recomputation across 7 KPIs, asserting 0.0000 discrepancy.
+(2) \textbf{Bronze $\rightarrow$ Silver:} \path{src/spark/bronze_to_silver.py} reads all 8 CSVs with explicit \texttt{StructType} schemas (\texttt{nullValue="\textbackslash N"}), deduplicates via \texttt{row\_number()}, routes 3 invalid pit-stop rows to \path{f1/quarantine/}, and writes all 8 Silver Parquet tables plus \path{results_partitioned.parquet} partitioned by \texttt{regulation\_era} (automatically activating Apache Iceberg \texttt{1.11.0} on Spark 4.1, and falling back cleanly to partitioned Parquet on Onyxia's default Spark 4.3 image where \texttt{View} changed from an interface to a class).
+(3) \textbf{Silver $\rightarrow$ Gold:} Our dbt 1.12.8 + DuckDB 1.11.1 project (\path{src/dbt/}) reads Silver Parquet directly from S3 via \texttt{httpfs}, builds 4 modern-era Gold marts (2011--2026), passes all 21 automated SQL tests (\texttt{PASS=25/25} in 4.21\,s), and exports Gold Parquet to \path{f1/gold/} (215.2\,KiB).
+(4) \textbf{Cross-Engine Verification:} \path{src/verify/verify_gold.py} reads Gold Parquet via DuckDB and independently recomputes 7 KPIs from S3 Silver using PySpark, asserting 0.0000 discrepancy and benchmarking both engines.
 
 \textbf{Technical Justifications and Rejected Alternatives.}
-Table~\ref{tab:alternatives} summarizes alternatives rejected based on live Onyxia quota measurements (\path{evidence/02_k8s_ingest.png}, \path{04_spark_silver.png}) and local parity timings (\path{validate_silver_logic.py}, \path{compute_gold_local.py}, \path{verify_gold.py}).
+Table~\ref{tab:alternatives} summarizes alternatives rejected based on live Onyxia S3 measurements (\path{evidence/02_k8s_ingest.png}, \path{04_spark_silver.png}, \path{05_iceberg_meta.png}, \path{06.2_dbt_gold.png}, \path{07_verify_bench.png}).
 
 \begin{table}[htbp]
 \centering
 \scriptsize
 \setlength{\tabcolsep}{4pt}
-\caption{Technical Choices vs. Rejected Alternatives Supported by Measured Cluster and Local Evidence.}
+\caption{Technical Choices vs. Rejected Alternatives Supported by Live Measurements on Onyxia S3.}
 \label{tab:alternatives}
-\begin{tabularx}{\textwidth}{L{1.45cm}L{2.05cm}L{1.95cm}L{2.75cm}Y}
+\begin{tabularx}{\textwidth}{L{1.45cm}L{2.05cm}L{1.95cm}L{2.95cm}Y}
 \toprule
-\textbf{Layer} & \textbf{Chosen} & \textbf{Rejected} & \textbf{Measured Evidence} & \textbf{Justification} \\
+\textbf{Layer} & \textbf{Chosen} & \textbf{Rejected} & \textbf{Measured on Onyxia} & \textbf{Justification} \\
 \midrule
-Bronze Ingest & 128\,Mi K8s Job + in-pod S3 fallback & Direct \texttt{ConfigMap} mount & 3.245\,MB $>$ 1\,MiB limit; quota \texttt{4/4 CPU, 4000Mi/4Gi}; S3 PUT in $\sim$2\,s & Exceeds etcd 1\,MiB \texttt{ConfigMap} cap; saturated namespace quota blocked 2nd pod, so low-RAM ($<$40\,MiB) fallback verified all 9 S3 objects. \\
-Table Format & Parquet + Iceberg 1.11 & Raw Bronze CSV & Iceberg JAR 1.02\,s; 3-row S3A Quarantine write; Silver 1.07\,s local & Columnar compression, explicit \texttt{StructType} schemas, \texttt{regulation\_era} partitioning, atomic commits, and snapshot time travel. \\
-Silver ETL & PySpark 4.1 (\texttt{local[2]}, 768m) & Apache Hop Web & Fits single 2000\,Mi pod; Hop requires extra pod (blocked at \texttt{4/4 CPU}) & Git-versioned code with explicit schemas; avoids Hop Web's Tomcat/Ingress quirks and extra pod scheduling impossible under quota limits. \\
-Gold Engine & dbt + DuckDB (512\,MB cap) & Trino + Polaris + PG & Gold 545\,ms, verify 415\,ms local; Helm stack needs $>$1.5\,GiB / 3 pods & In-process OLAP with 21 native SQL tests; deploying 3+ Helm pods is impossible inside a saturated 4\,GiB namespace quota on 3.25\,MB data. \\
+Bronze Ingest & 128\,Mi K8s Job + in-pod S3 fallback & Direct \texttt{ConfigMap} mount & 3.245\,MB $>$ 1\,MiB; quota \texttt{4/4 CPU, 4000Mi/4Gi}; S3 PUT $\sim$2\,s & Exceeds etcd 1\,MiB \texttt{ConfigMap} cap; saturated namespace quota blocked 2nd pod, so low-RAM ($<$40\,MiB) fallback verified all 9 S3 objects. \\
+Table Format & Parquet + Era-Partitioned & Raw Bronze CSV & \texttt{results}: 411.6\,KB vs 1,644.2\,KB (\textbf{3.99$\times$} smaller); 799.96 vs 996.10\,ms & Columnar compression, explicit types, and \texttt{regulation\_era} partition pruning (\textbf{19.7\%} faster query). Auto-skips Iceberg 4.1 JAR on Spark 4.3. \\
+Silver ETL & PySpark 4.3 (\texttt{local[2]}, 768m) & Apache Hop Web & Full Silver + Quarantine in \textbf{72.45\,s} inside single 2000\,Mi pod & Git-versioned Python with explicit schemas; avoids Hop Web's extra pod scheduling (impossible at \texttt{4/4 CPU}) and Tomcat/Ingress quirks. \\
+Gold Engine & dbt + DuckDB (512\,MB cap) & Trino + Polaris + PG & DuckDB \textbf{57.94\,ms} vs Spark \textbf{1,028.79\,ms} (\textbf{17.76$\times$} faster); dbt \textbf{4.21\,s} & Sub-second in-process OLAP with 21 native SQL tests; avoids 3+ Helm pods ($>$1.5\,GiB RAM) that cannot schedule under saturated quotas. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -187,7 +187,7 @@ Our Gold layer analyzes \textbf{333 modern Grands Prix (6,965 race entries, 2011
 \end{itemize}
 
 \textbf{Independent Verification.}
-All 18 generic and 3 singular dbt-equivalent assertions passed (0 duplicate modern \texttt{(race\_id, driver\_id)} keys, strictly 1 winner across all 333 races, all green-flag pit averages in $(0, 120]$\,s). Independent verification (\path{src/verify/verify_gold.py}) confirmed \textbf{0.0000 discrepancy} across all 7 KPIs (all 4 era pole-to-win rates plus Monaco, Zandvoort, and Singapore pole conversion and Pearson $r$).
+All 4 Gold models and 21 dbt data tests passed on Onyxia (\texttt{PASS=25/25} in 4.21\,s; \path{evidence/06.1_dbt_gold.png}, \path{06.2_dbt_gold.png}). Live cross-engine verification (\path{src/verify/verify_gold.py --mode s3}; \path{evidence/07_verify_bench.png}) confirmed \textbf{0.0000 discrepancy} across all 7 KPIs between DuckDB Gold Parquet and independent PySpark Silver recomputation, while measuring DuckDB at \textbf{57.94\,ms} vs. PySpark at \textbf{1,028.79\,ms} (\textbf{17.76$\times$} faster on S3).
 
 \textbf{Limitations.}
 (1) \emph{Pit-stop endogeneity:} 3+-stop races often reflect reactive stops for punctures, wing damage, or rain rather than proactive dry strategies.
@@ -208,25 +208,29 @@ Scaling raw Bronze data by \textbf{100$\times$} grows storage from \textbf{3.25\
 % ============================================================================
 \section{Execution Evidence Index}
 % ============================================================================
-All screenshots stored in \path{evidence/} clearly display the Onyxia namespace (\texttt{user-l-louis-ece}) and UTC timestamp.
+All 9 screenshots in \path{evidence/} clearly display the Onyxia namespace (\texttt{user-l-louis-ece}) and UTC timestamp.
 
 \begin{table}[htbp]
 \centering
 \scriptsize
-\setlength{\tabcolsep}{4pt}
-\begin{tabularx}{\textwidth}{L{2.65cm}L{2.25cm}L{2.35cm}Y}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\textwidth}{L{2.8cm}L{2.15cm}L{2.25cm}Y}
 \toprule
 \textbf{Screenshot File} & \textbf{Component} & \textbf{UTC Timestamp} & \textbf{Verified Execution Artifact on Onyxia} \\
 \midrule
-\texttt{01\_s3\_bronze.png} & Onyxia S3 & 2026-12-10 18:49:38 & Listing of all 8 Bronze CSVs + \texttt{manifest.json} in \path{s3://user-l-louis-ece/f1/bronze/} (9 objects, 3.1\,MiB). \\
-\texttt{02\_k8s\_ingest.png} & K8s Quota \& Ingest & 2026-12-10 18:46:31 & Shows saturated \texttt{onyxia-quota} (\texttt{4/4 CPU, 4000Mi/4Gi}) blocking K8s Job, followed by SHA-256 download and verified S3 PUT of all 9 files. \\
-\texttt{03\_bronze\_audit.png} & S3 Data Audit & 2026-12-10 18:50:34 & Live \path{profile_bronze.py --mode s3} trace over Onyxia S3 confirming all 6 anomaly counts and verbatim raw examples. \\
-\texttt{04\_spark\_silver.png} & PySpark + Iceberg & 2026-12-10 18:51:53 & Live \path{bronze_to_silver.py --mode s3}: Iceberg 1.11.0 JAR loaded, Spark 4.1.1 started, 3 invalid pit stops written to \path{s3a://.../f1/quarantine/}. \\
+\texttt{01\_s3\_bronze.png} & Onyxia S3 & 2026-12-10 18:49:38 & All 8 Bronze CSVs + \texttt{manifest.json} in \path{s3://user-l-louis-ece/f1/bronze/} (9 objs, 3.1\,MiB). \\
+\texttt{02\_k8s\_ingest.png} & K8s Quota \& Ingest & 2026-12-10 18:46:31 & Saturated \texttt{onyxia-quota} (\texttt{4/4 CPU, 4000Mi/4Gi}) blocking K8s Job; low-RAM fallback verified all 9 S3 PUTs. \\
+\texttt{03\_bronze\_audit.png} & S3 Data Audit & 2026-12-10 18:50:34 & Live \path{profile_bronze.py --mode s3} trace over Onyxia S3 quantifying all 6 anomaly classes. \\
+\texttt{04\_spark\_silver.png} & PySpark 4.3 ETL & 2026-12-10 23:10:59 & \path{bronze_to_silver.py --mode s3}: 3 rows quarantined, 8 Silver + era-partitioned Parquet tables written (\textbf{72.45\,s}). \\
+\texttt{05\_iceberg\_meta.png} & Storage Benchmark & 2026-12-10 23:12:52 & \path{iceberg_demo_and_bench.py --mode s3}: \textbf{3.99$\times$} Parquet compression; partitioned query \textbf{799.96\,ms} vs CSV 996.1\,ms. \\
+\texttt{06.1\_dbt\_gold.png}, \texttt{06.2\_dbt\_gold.png} & dbt + DuckDB & 2026-12-10 23:14:14 & \path{run_dbt_gold.sh}: 4 Gold models + 21 tests (\textbf{PASS=25/25} in 4.21\,s); 4 Parquet files exported (215.2\,KiB). \\
+\texttt{07\_verify\_bench.png} & Cross-Engine Verify & 2026-12-10 23:16:06 & \path{verify_gold.py --mode s3}: \textbf{7/7 PASS} (0.0000 diff); DuckDB \textbf{57.94\,ms} vs PySpark 1,028.79\,ms (\textbf{17.76$\times$}). \\
+\texttt{08\_s3\_full\_tree.png} & Onyxia S3 Tree & 2026-12-10 23:17:16 & Recursive listing of \path{s3://user-l-louis-ece/f1/}: 38 objects (4.9\,MiB) across Bronze, Quarantine, Silver, Gold. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\textbf{Onyxia Quota Constraints and Cluster Crash After Step 4.}
-Both team members' Onyxia accounts (\texttt{user-l-louis-ece} and \texttt{user-a-wipliez-ece}) encountered identical Kubernetes quota saturation (\texttt{onyxia-quota}: \texttt{limits.cpu: 4/4}, \texttt{limits.memory: 4000Mi/4Gi}, captured in \path{evidence/02_k8s_ingest.png}), preventing additional pods from scheduling and capping our \path{vscode-pyspark} container at \texttt{2000Mi}. We succeeded once in launching the service and capturing Steps 1--4 live on Onyxia S3 (including Bronze ingestion, S3 data quality profiling, and PySpark/Iceberg Quarantine output); however, the Onyxia service crashed during Step 4 immediately after writing \path{f1/quarantine/pit_stops_invalid.parquet} and failed to reload thereafter on both accounts. Consequently, Steps 5--8 (Iceberg time-travel benchmark, dbt + DuckDB Gold S3 export, S3 cross-engine verification, and full recursive S3 listing) could not be captured on Onyxia; all Gold transformations, quality assertions, and independent verification checks were validated deterministically offline via our parity scripts (\path{validate_silver_logic.py}, \path{compute_gold_local.py}, \path{verify_gold.py --mode local}), while the full Onyxia S3 pipeline remains directly reproducible via \path{bash src/verify/onyxia_runbook.sh all}.
+\textbf{Cluster Adaptation Notes.}
+Two real Onyxia environment constraints required pragmatic engineering adaptations: (1) saturated namespace quotas (\texttt{limits.cpu: 4/4, limits.memory: 4000Mi/4Gi}, identical on both team members' namespaces) prevented scheduling a second K8s pod, resolved by tuning Spark to \texttt{local[2]}/\texttt{768m}, DuckDB to \texttt{512MB}, and falling back to $<$40\,MiB in-pod S3 ingestion; (2) Onyxia's default \path{vscode-pyspark} image ships \textbf{Spark 4.3}, which breaks \texttt{iceberg-spark-runtime-4.1} (\texttt{IncompatibleClassChangeError} on \texttt{View}), resolved by auto-detecting Spark version and writing Hive-partitioned Parquet by \texttt{regulation\_era} (while preserving full Iceberg support on Spark 4.1).
 
 \end{document}
