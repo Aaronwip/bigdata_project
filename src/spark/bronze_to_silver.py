@@ -150,9 +150,14 @@ STATUS_SCHEMA = T.StructType(
 
 
 def build_spark_session(mode: str, warehouse_uri: str) -> SparkSession:
+    driver_mem = os.environ.get("SPARK_DRIVER_MEMORY", "768m")
     builder = (
         SparkSession.builder.appName("f1-bronze-to-silver-iceberg")
-        .master("local[*]")
+        # Low-memory tuning for 2000Mi Onyxia vscode-pyspark pods
+        .master("local[2]")
+        .config("spark.driver.memory", driver_mem)
+        .config("spark.sql.shuffle.partitions", "4")
+        .config("spark.ui.enabled", "false")
         .config("spark.sql.session.timeZone", "UTC")
         .config("spark.jars.packages", ICEBERG_PACKAGE)
         .config(
@@ -451,17 +456,15 @@ def main() -> int:
         bronze_circuits = read_bronze_csv(spark, f"{bronze_uri}/circuits.csv", CIRCUITS_SCHEMA)
         bronze_status = read_bronze_csv(spark, f"{bronze_uri}/status.csv", STATUS_SCHEMA)
 
-        # 2. Apply Silver transformations & Quarantine routing
-        silver_races = transform_races(bronze_races).cache()
-        silver_results = transform_results(bronze_results, silver_races).cache()
+        # 2. Apply Silver transformations & Quarantine routing (no global multi-table .cache() to stay well below 2000Mi)
+        silver_races = transform_races(bronze_races)
+        silver_results = transform_results(bronze_results, silver_races)
         silver_pits, quarantine_pits = transform_pit_stops(bronze_pits)
-        silver_pits = silver_pits.cache()
-        quarantine_pits = quarantine_pits.cache()
-        silver_quali = transform_qualifying(bronze_quali).cache()
-        silver_drivers = transform_drivers(bronze_drivers).cache()
-        silver_constructors = transform_constructors(bronze_constructors).cache()
-        silver_circuits = transform_circuits(bronze_circuits).cache()
-        silver_status = transform_status(bronze_status).cache()
+        silver_quali = transform_qualifying(bronze_quali)
+        silver_drivers = transform_drivers(bronze_drivers)
+        silver_constructors = transform_constructors(bronze_constructors)
+        silver_circuits = transform_circuits(bronze_circuits)
+        silver_status = transform_status(bronze_status)
 
         silver_tables: dict[str, DataFrame] = {
             "races": silver_races,

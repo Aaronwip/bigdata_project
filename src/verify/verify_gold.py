@@ -179,20 +179,41 @@ def verify_s3_cross_engine(bucket: str, runs: int) -> dict:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spark"))
     from bronze_to_silver import build_spark_session
 
-    # --- Engine A: DuckDB reading Gold Parquet from Onyxia S3 ---
+    # --- Engine A: DuckDB reading Gold Parquet from Onyxia S3 (low-RAM 512MB) ---
     con = duckdb.connect()
+    con.execute("SET memory_limit='512MB'; SET threads=2;")
     endpoint = os.environ.get("AWS_S3_ENDPOINT", "s3.seaweedfs.adm.adaltas.cloud")
-    con.execute(
-        f"""
-        CREATE SECRET s3_verify (
-            TYPE s3,
-            PROVIDER credential_chain,
-            ENDPOINT '{endpoint}',
-            REGION 'us-east-1',
-            URL_STYLE 'path'
-        );
-        """
-    )
+    endpoint = endpoint.removeprefix("https://").removeprefix("http://")
+    region = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
+    ak = os.environ.get("AWS_ACCESS_KEY_ID")
+    sk = os.environ.get("AWS_SECRET_ACCESS_KEY")
+    st = os.environ.get("AWS_SESSION_TOKEN", "")
+    if ak and sk:
+        con.execute(
+            f"""
+            CREATE SECRET s3_verify (
+                TYPE s3,
+                KEY_ID '{ak}',
+                SECRET '{sk}',
+                SESSION_TOKEN '{st}',
+                ENDPOINT '{endpoint}',
+                REGION '{region}',
+                URL_STYLE 'path'
+            );
+            """
+        )
+    else:
+        con.execute(
+            f"""
+            CREATE SECRET s3_verify (
+                TYPE s3,
+                PROVIDER credential_chain,
+                ENDPOINT '{endpoint}',
+                REGION '{region}',
+                URL_STYLE 'path'
+            );
+            """
+        )
 
     gold_era_uri = f"s3://{bucket}/f1/gold/gold_era_grid_outcomes.parquet"
     gold_circ_uri = f"s3://{bucket}/f1/gold/gold_circuit_overtaking.parquet"

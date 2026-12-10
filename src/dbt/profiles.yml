@@ -4,9 +4,10 @@ f1_medallion:
     dev:
       type: duckdb
       path: f1_medallion.duckdb
-      threads: 4
+      threads: 2
       extensions:
         - httpfs
         - parquet
       settings:
         TimeZone: UTC
+        memory_limit: 512MB

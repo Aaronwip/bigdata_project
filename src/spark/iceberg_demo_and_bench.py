@@ -43,7 +43,8 @@ def prefix_size_s3(bucket: str, prefix: str) -> tuple[int, int]:
     endpoint = os.environ.get("S3_ENDPOINT_URL") or (
         f"https://{os.environ['AWS_S3_ENDPOINT']}" if os.environ.get("AWS_S3_ENDPOINT") else None
     )
-    session = boto3.Session(profile_name=os.environ.get("AWS_PROFILE", "default"))
+    profile = os.environ.get("AWS_PROFILE")
+    session = boto3.Session(profile_name=profile) if profile else boto3.Session()
     s3 = session.client("s3", endpoint_url=endpoint)
     paginator = s3.get_paginator("list_objects_v2")
     total_bytes = 0

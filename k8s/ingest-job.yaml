@@ -1,11 +1,8 @@
-# Kubernetes Job: In-cluster ingestion of the F1 Bronze dataset (3.245 MB) to Onyxia S3.
-#
-# Architectural note:
-# Because our 8 raw CSV files total 3.245 MB, they exceed Kubernetes' 1 MiB ConfigMap limit.
-# Therefore, an initContainer downloads and verifies the public archive (enforcing the 1-5 MB
-# constraint + SHA-256 checksums) into a shared emptyDir volume, and the main AWS CLI container
-# uploads the verified CSVs to s3://$LAB_BUCKET_NAME/f1/bronze/ using temporary STS credentials
-# mounted from the `s3-credentials` Secret and `s3-config` ConfigMap.
+# Lightweight Single-Container Kubernetes Job for F1 Bronze Ingestion (128Mi RAM limit).
+# Tuned for tight Onyxia student namespace quotas (~2000Mi total):
+# - Uses a single python:3.12-alpine container (no initContainer, no emptyDir overhead).
+# - Downloads & SHA-256 verifies the 8 F1 CSVs (3.245 MB, enforcing 1-5 MB rule) and uploads
+#   directly to Onyxia S3 using AWS_* temporary STS credentials from Secret f1-s3-credentials.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -14,8 +11,8 @@ metadata:
     app: f1-medallion
     stage: bronze-ingest
 spec:
-  backoffLimit: 2
-  ttlSecondsAfterFinished: 3600
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 600
   template:
     metadata:
       labels:
@@ -23,53 +20,35 @@ spec:
         stage: bronze-ingest
     spec:
       restartPolicy: Never
-      initContainers:
-        - name: download-and-verify
-          image: python:3.12-slim
-          command: ["python", "/scripts/download_and_verify.py", "--out-dir", "/data/raw"]
-          volumeMounts:
-            - name: ingest-script
-              mountPath: /scripts
-              readOnly: true
-            - name: shared-data
-              mountPath: /data
-          resources:
-            requests:
-              cpu: "100m"
-              memory: "128Mi"
-            limits:
-              cpu: "500m"
-              memory: "256Mi"
       containers:
-        - name: upload-to-s3
-          image: amazon/aws-cli:latest
+        - name: ingest-bronze
+          image: python:3.12-alpine
           command: ["sh", "-c"]
           args:
             - |
               set -eu
               echo "=== Onyxia K8s Bronze Ingest | Bucket=$LAB_BUCKET_NAME | UTC=$(date -u '+%Y-%m-%d %H:%M:%S') ==="
-              aws s3 cp /data/raw/ "s3://$LAB_BUCKET_NAME/f1/bronze/" --recursive
-              echo "=== Verifying Bronze Objects on S3 ==="
-              aws s3 ls "s3://$LAB_BUCKET_NAME/f1/bronze/" --recursive --human-readable --summarize
+              apk add --no-cache -q aws-cli
+              python /scripts/download_and_verify.py --out-dir /tmp/raw
+              aws s3 --endpoint-url "$AWS_ENDPOINT_URL" cp /tmp/raw/ "s3://$LAB_BUCKET_NAME/f1/bronze/" --recursive
+              aws s3 --endpoint-url "$AWS_ENDPOINT_URL" ls "s3://$LAB_BUCKET_NAME/f1/bronze/" --recursive --human-readable --summarize
           envFrom:
             - configMapRef:
                 name: f1-s3-config
             - secretRef:
                 name: f1-s3-credentials
           volumeMounts:
-            - name: shared-data
-              mountPath: /data
+            - name: ingest-script
+              mountPath: /scripts
               readOnly: true
           resources:
             requests:
-              cpu: "100m"
-              memory: "128Mi"
+              cpu: "25m"
+              memory: "64Mi"
             limits:
-              cpu: "500m"
-              memory: "256Mi"
+              cpu: "200m"
+              memory: "128Mi"
       volumes:
         - name: ingest-script
           configMap:
             name: f1-ingest-script
-        - name: shared-data
-          emptyDir: {}

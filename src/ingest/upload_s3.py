@@ -66,7 +66,8 @@ def upload_local(raw_dir: Path, bucket: str, prefix: str, local_root: Path) -> N
 def upload_s3_boto3(raw_dir: Path, bucket: str, prefix: str, endpoint_url: str) -> None:
     import boto3
 
-    session = boto3.Session(profile_name=os.environ.get("AWS_PROFILE", "default"))
+    profile = os.environ.get("AWS_PROFILE")
+    session = boto3.Session(profile_name=profile) if profile else boto3.Session()
     s3 = session.client("s3", endpoint_url=endpoint_url)
 
     manifest = load_manifest(raw_dir)
@@ -88,17 +89,17 @@ def upload_s3_boto3(raw_dir: Path, bucket: str, prefix: str, endpoint_url: str) 
 
 
 def upload_s3_cli(raw_dir: Path, bucket: str, prefix: str) -> None:
-    profile = os.environ.get("AWS_PROFILE", "default")
+    endpoint_url = resolve_endpoint()
     files_to_upload = list(REQUIRED_TABLES) + ["manifest.json"]
     for fname in files_to_upload:
         src = raw_dir / fname
         uri = f"s3://{bucket}/{prefix.rstrip('/')}/{fname}"
         subprocess.run(
-            ["aws", "s3", "--profile", profile, "cp", str(src), uri],
+            ["aws", "s3", "--endpoint-url", endpoint_url, "cp", str(src), uri],
             check=True,
         )
     subprocess.run(
-        ["aws", "s3", "--profile", profile, "ls", f"s3://{bucket}/{prefix.rstrip('/')}/", "--recursive"],
+        ["aws", "s3", "--endpoint-url", endpoint_url, "ls", f"s3://{bucket}/{prefix.rstrip('/')}/", "--recursive"],
         check=True,
     )
 

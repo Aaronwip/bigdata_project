@@ -52,7 +52,8 @@ def read_csv_rows_s3(bucket: str, prefix: str, filename: str) -> list[dict[str, 
         if os.environ.get("AWS_S3_ENDPOINT")
         else None
     )
-    session = boto3.Session(profile_name=os.environ.get("AWS_PROFILE", "default"))
+    profile = os.environ.get("AWS_PROFILE")
+    session = boto3.Session(profile_name=profile) if profile else boto3.Session()
     s3 = session.client("s3", endpoint_url=endpoint)
     key = f"{prefix.rstrip('/')}/{filename}"
     obj = s3.get_object(Bucket=bucket, Key=key)
