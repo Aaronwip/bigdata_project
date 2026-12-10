@@ -11,3 +11,11 @@ f1_medallion:
       settings:
         TimeZone: UTC
         memory_limit: 512MB
+      secrets:
+        - type: s3
+          key_id: "{{ env_var('AWS_ACCESS_KEY_ID') }}"
+          secret: "{{ env_var('AWS_SECRET_ACCESS_KEY') }}"
+          session_token: "{{ env_var('AWS_SESSION_TOKEN', '') }}"
+          endpoint: "{{ env_var('DUCKDB_S3_ENDPOINT', 's3.seaweedfs.adm.adaltas.cloud') }}"
+          region: "{{ env_var('AWS_DEFAULT_REGION', 'us-east-1') }}"
+          url_style: path

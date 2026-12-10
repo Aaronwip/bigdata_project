@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -149,28 +150,65 @@ STATUS_SCHEMA = T.StructType(
 )
 
 
-def build_spark_session(mode: str, warehouse_uri: str) -> SparkSession:
+def detect_spark_minor() -> tuple[int, int]:
+    """Detect the actual JVM Spark major.minor version installed in the container."""
+    spark_home = os.environ.get("SPARK_HOME", "/opt/spark")
+    release_file = Path(spark_home) / "RELEASE"
+    if release_file.exists():
+        m = re.search(r"Spark\s+(\d+)\.(\d+)", release_file.read_text(encoding="utf-8", errors="ignore"))
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    import pyspark
+
+    parts = pyspark.__version__.split(".")
+    return int(parts[0]), int(parts[1])
+
+
+def iceberg_supported() -> tuple[bool, str]:
+    major, minor = detect_spark_minor()
+    ver = f"{major}.{minor}"
+    # Official iceberg-spark-runtime-4.1_2.13:1.11.0 only supports Spark 4.1 (Spark 4.2+ changed View to a class)
+    if os.environ.get("FORCE_ICEBERG") == "1":
+        return True, ver
+    return (major == 4 and minor == 1), ver
+
+
+def build_spark_session(mode: str, warehouse_uri: str, enable_iceberg: bool | None = None) -> SparkSession:
+    if enable_iceberg is None:
+        enable_iceberg, spark_ver = iceberg_supported()
+    else:
+        _, spark_ver = iceberg_supported()
+
     driver_mem = os.environ.get("SPARK_DRIVER_MEMORY", "768m")
     builder = (
-        SparkSession.builder.appName("f1-bronze-to-silver-iceberg")
+        SparkSession.builder.appName("f1-bronze-to-silver")
         # Low-memory tuning for 2000Mi Onyxia vscode-pyspark pods
         .master("local[2]")
         .config("spark.driver.memory", driver_mem)
         .config("spark.sql.shuffle.partitions", "4")
         .config("spark.ui.enabled", "false")
         .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.jars.packages", ICEBERG_PACKAGE)
-        .config(
-            "spark.sql.extensions",
-            "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
-        )
-        .config("spark.sql.catalog.f1_lakehouse", "org.apache.iceberg.spark.SparkCatalog")
-        .config("spark.sql.catalog.f1_lakehouse.type", "hadoop")
-        .config("spark.sql.catalog.f1_lakehouse.warehouse", warehouse_uri)
     )
 
+    if enable_iceberg:
+        builder = (
+            builder.config("spark.jars.packages", ICEBERG_PACKAGE)
+            .config(
+                "spark.sql.extensions",
+                "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+            )
+            .config("spark.sql.catalog.f1_lakehouse", "org.apache.iceberg.spark.SparkCatalog")
+            .config("spark.sql.catalog.f1_lakehouse.type", "hadoop")
+            .config("spark.sql.catalog.f1_lakehouse.warehouse", warehouse_uri)
+        )
+    else:
+        print(
+            f"[INFO] Detected Spark {spark_ver} in container (Apache Iceberg runtime supports up to Spark 4.1). "
+            "Running in native Parquet + partitioned Parquet mode (zero IncompatibleClassChangeError)."
+        )
+
     if mode == "s3":
-        endpoint = os.environ.get("S3_ENDPOINT_URL") or f"https://{os.environ['AWS_S3_ENDPOINT']}"
+        endpoint = os.environ.get("S3_ENDPOINT_URL") or f"https://{os.environ['AWS_S3_ENDPOINT'].removeprefix('https://')}"
         builder = (
             builder.config("spark.hadoop.fs.s3a.endpoint", endpoint)
             .config("spark.hadoop.fs.s3a.access.key", os.environ["AWS_ACCESS_KEY_ID"])
@@ -442,7 +480,8 @@ def main() -> int:
     quarantine_uri = f"{base_uri}/quarantine"
     warehouse_uri = f"{base_uri}/warehouse"
 
-    spark = build_spark_session(args.mode, warehouse_uri)
+    use_iceberg, spark_ver = iceberg_supported()
+    spark = build_spark_session(args.mode, warehouse_uri, enable_iceberg=use_iceberg)
     try:
         # 1. Read Bronze CSVs with explicit schemas
         bronze_races = read_bronze_csv(spark, f"{bronze_uri}/races.csv", RACES_SCHEMA)
@@ -482,40 +521,61 @@ def main() -> int:
         quarantine_pits.write.mode("overwrite").parquet(f"{quarantine_uri}/pit_stops_invalid.parquet")
         print(f"[QUARANTINE] pit_stops_invalid: {q_count} rows -> {quarantine_uri}/pit_stops_invalid.parquet")
 
-        # 4. Write Silver Parquet AND Silver Apache Iceberg tables
-        spark.sql("CREATE NAMESPACE IF NOT EXISTS f1_lakehouse.silver")
+        # 4. Write Silver Parquet (plus partitioned Parquet on regulation_era, and Iceberg if Spark 4.1)
+        if use_iceberg:
+            spark.sql("CREATE NAMESPACE IF NOT EXISTS f1_lakehouse.silver")
+
         counts: dict[str, int] = {}
         for name, sdf in silver_tables.items():
             cnt = sdf.count()
             counts[name] = cnt
-            # Plain Parquet output (consumed by DuckDB / dbt Silver -> Gold)
+            # Plain Parquet output (consumed directly by dbt + DuckDB)
             sdf.write.mode("overwrite").parquet(f"{silver_uri}/{name}.parquet")
-            # Iceberg managed table (with snapshots & metadata)
             if name == "results":
+                # Hive-partitioned Parquet by regulation_era for partition-pruning benchmarks
                 (
-                    sdf.sortWithinPartitions("season_year")
-                    .writeTo(f"f1_lakehouse.silver.{name}")
-                    .partitionedBy("regulation_era")
-                    .createOrReplace()
+                    sdf.write.mode("overwrite")
+                    .partitionBy("regulation_era")
+                    .parquet(f"{silver_uri}/results_partitioned.parquet")
                 )
+            if use_iceberg:
+                if name == "results":
+                    (
+                        sdf.sortWithinPartitions("season_year")
+                        .writeTo(f"f1_lakehouse.silver.{name}")
+                        .partitionedBy("regulation_era")
+                        .createOrReplace()
+                    )
+                else:
+                    sdf.writeTo(f"f1_lakehouse.silver.{name}").createOrReplace()
+                target_desc = f"Parquet + Iceberg (f1_lakehouse.silver.{name})"
             else:
-                sdf.writeTo(f"f1_lakehouse.silver.{name}").createOrReplace()
-            print(f"[SILVER] {name:<14}: {cnt:>7,} rows -> Parquet + Iceberg (f1_lakehouse.silver.{name})")
+                target_desc = (
+                    "Parquet + Partitioned Parquet (by regulation_era)"
+                    if name == "results"
+                    else "Parquet"
+                )
+            print(f"[SILVER] {name:<14}: {cnt:>7,} rows -> {target_desc}")
 
-        # 5. Row-conservation & schema integrity assertions
+        # 5. Row-conservation & read-back integrity assertions
         raw_pit_cnt = bronze_pits.count()
         assert counts["pit_stops"] + q_count == raw_pit_cnt, (
             f"Pit stop row conservation failed: {counts['pit_stops']} + {q_count} != {raw_pit_cnt}"
         )
         assert counts["results"] == bronze_results.count(), "Results row count mismatch"
-        assert spark.table("f1_lakehouse.silver.results").count() == counts["results"]
-        assert spark.table("f1_lakehouse.silver.pit_stops").count() == counts["pit_stops"]
+        assert spark.read.parquet(f"{silver_uri}/results.parquet").count() == counts["results"]
+        assert spark.read.parquet(f"{silver_uri}/pit_stops.parquet").count() == counts["pit_stops"]
+        if use_iceberg:
+            assert spark.table("f1_lakehouse.silver.results").count() == counts["results"]
+            assert spark.table("f1_lakehouse.silver.pit_stops").count() == counts["pit_stops"]
 
         elapsed = round(time.perf_counter() - t0, 2)
         metrics = {
             "executed_at_utc": utc_now,
             "namespace": ns,
             "mode": args.mode,
+            "spark_version": spark_ver,
+            "iceberg_enabled": use_iceberg,
             "elapsed_seconds": elapsed,
             "quarantine_pit_stops_rows": q_count,
             "silver_row_counts": counts,
@@ -523,7 +583,10 @@ def main() -> int:
         args.metrics_out.parent.mkdir(parents=True, exist_ok=True)
         args.metrics_out.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
 
-        print(f"\n[OK] All Silver assertions passed in {elapsed:.2f}s (Quarantined={q_count}).")
+        print(
+            f"\n[OK] All Silver assertions passed in {elapsed:.2f}s "
+            f"(Spark {spark_ver}, Iceberg={use_iceberg}, Quarantined={q_count})."
+        )
         return 0
     finally:
         spark.stop()

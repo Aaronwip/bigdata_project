@@ -259,16 +259,37 @@ def verify_s3_cross_engine(bucket: str, runs: int) -> dict:
         duck_times.append((time.perf_counter() - t0) * 1000.0)
     con.close()
 
-    # --- Engine B: Independent PySpark query over Apache Iceberg Silver tables ---
-    spark = build_spark_session("s3", f"s3a://{bucket}/f1/warehouse")
+    # --- Engine B: Independent PySpark query over Silver (Iceberg on Spark 4.1, Parquet on 4.2+) ---
+    from bronze_to_silver import iceberg_supported
+
+    use_iceberg, spark_ver = iceberg_supported()
+    spark = build_spark_session("s3", f"s3a://{bucket}/f1/warehouse", enable_iceberg=use_iceberg)
     try:
-        spark_pole_sql = """
+        if use_iceberg:
+            res_tbl = "f1_lakehouse.silver.results"
+            races_tbl = "f1_lakehouse.silver.races"
+            circ_tbl = "f1_lakehouse.silver.circuits"
+        else:
+            spark.read.parquet(f"s3a://{bucket}/f1/silver/results.parquet").createOrReplaceTempView(
+                "silver_results_v"
+            )
+            spark.read.parquet(f"s3a://{bucket}/f1/silver/races.parquet").createOrReplaceTempView(
+                "silver_races_v"
+            )
+            spark.read.parquet(f"s3a://{bucket}/f1/silver/circuits.parquet").createOrReplaceTempView(
+                "silver_circuits_v"
+            )
+            res_tbl = "silver_results_v"
+            races_tbl = "silver_races_v"
+            circ_tbl = "silver_circuits_v"
+
+        spark_pole_sql = f"""
             SELECT r.regulation_era,
                    count(*) AS entries,
                    round(100.0 * avg(CASE WHEN res.is_win THEN 1.0 ELSE 0.0 END), 2) AS win_rate_pct,
                    round(100.0 * avg(CASE WHEN res.is_podium THEN 1.0 ELSE 0.0 END), 2) AS podium_rate_pct
-            FROM f1_lakehouse.silver.results res
-            JOIN f1_lakehouse.silver.races r ON res.race_id = r.race_id
+            FROM {res_tbl} res
+            JOIN {races_tbl} r ON res.race_id = r.race_id
             WHERE r.is_modern_era = true AND NOT res.did_not_start AND res.grid_position = 1
             GROUP BY r.regulation_era
         """
@@ -283,7 +304,7 @@ def verify_s3_cross_engine(bucket: str, runs: int) -> dict:
         }
 
         spark_circ_rows = spark.sql(
-            """
+            f"""
             SELECT c.circuit_name,
                    count(DISTINCT res.race_id) AS races_count,
                    round(
@@ -298,9 +319,9 @@ def verify_s3_cross_engine(bucket: str, runs: int) -> dict:
                        ),
                        4
                    ) AS r
-            FROM f1_lakehouse.silver.results res
-            JOIN f1_lakehouse.silver.races r ON res.race_id = r.race_id
-            JOIN f1_lakehouse.silver.circuits c ON r.circuit_id = c.circuit_id
+            FROM {res_tbl} res
+            JOIN {races_tbl} r ON res.race_id = r.race_id
+            JOIN {circ_tbl} c ON r.circuit_id = c.circuit_id
             WHERE r.is_modern_era = true
               AND NOT res.did_not_start
               AND c.circuit_name IN ('Circuit de Monaco', 'Circuit Park Zandvoort', 'Marina Bay Street Circuit')
