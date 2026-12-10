@@ -1,0 +1,16 @@
+name: f1_medallion
+version: "1.0.0"
+profile: f1_medallion
+
+model-paths: ["models"]
+test-paths: ["tests"]
+
+clean-targets:
+  - target
+  - dbt_packages
+
+models:
+  f1_medallion:
+    gold:
+      +materialized: table
+      +schema: gold

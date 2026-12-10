@@ -1,0 +1,25 @@
+version: 2
+
+sources:
+  - name: silver
+    description: Cleaned Silver Parquet tables produced by PySpark (src/spark/bronze_to_silver.py) on Onyxia S3.
+    config:
+      meta:
+        external_location: "read_parquet('s3://{{ env_var('LAB_BUCKET_NAME', 'user-l-louis-ece') }}/f1/silver/{name}.parquet/*.parquet')"
+    tables:
+      - name: results
+        description: Typed, deduplicated race results (1950-2026) with unified is_dnf and pit-lane flags.
+      - name: races
+        description: Race calendar with derived regulation_era and is_modern_era flags.
+      - name: pit_stops
+        description: Validated pit stops (excluding 3 quarantined sentinel rows) with is_red_flag_hold flag.
+      - name: qualifying
+        description: Qualifying results with parsed q1_ms, q2_ms, q3_ms, and best_qualify_ms.
+      - name: drivers
+        description: Cleaned driver dimension.
+      - name: constructors
+        description: Cleaned constructor dimension.
+      - name: circuits
+        description: Cleaned circuit dimension.
+      - name: status
+        description: Status lookup table enriched with dnf_category.

@@ -1,0 +1,74 @@
+version: 2
+
+models:
+  - name: gold_race_entries
+    description: Modern F1 race entries fact table (2011-2026), one row per (race_id, driver_id).
+    columns:
+      - name: result_id
+        tests:
+          - not_null
+          - unique
+      - name: race_id
+        tests:
+          - not_null
+      - name: driver_id
+        tests:
+          - not_null
+      - name: regulation_era
+        tests:
+          - not_null
+          - accepted_values:
+              values:
+                - "V8 (2011-2013)"
+                - "Turbo-Hybrid (2014-2021)"
+                - "Ground-Effect (2022-2025)"
+                - "2026 Regulations"
+      - name: grid_bucket
+        tests:
+          - not_null
+          - accepted_values:
+              values:
+                - "P1 (Pole)"
+                - "P2-P3 (Top 3)"
+                - "P4-P10 (Top 10)"
+                - "P11+ (Back Half)"
+                - "Pit Lane / Unlisted"
+                - "DNS"
+      - name: dnf_category
+        tests:
+          - not_null
+          - accepted_values:
+              values:
+                - "Finished"
+                - "Lapped"
+                - "Incident/Collision"
+                - "Mechanical/Technical"
+                - "DNS/DSQ/Other"
+
+  - name: gold_era_grid_outcomes
+    description: Grid-bucket race outcomes aggregated by modern regulation era.
+    columns:
+      - name: regulation_era
+        tests: [not_null]
+      - name: grid_bucket
+        tests: [not_null]
+      - name: entries
+        tests: [not_null]
+
+  - name: gold_circuit_overtaking
+    description: Circuit-level overtaking difficulty, pole conversion, and grid-finish Pearson r (>= 5 modern races).
+    columns:
+      - name: circuit_id
+        tests:
+          - not_null
+          - unique
+      - name: races_count
+        tests: [not_null]
+
+  - name: gold_pit_strategy_impact
+    description: Pit-stop count and duration impact on positions gained for classified finishers by era.
+    columns:
+      - name: regulation_era
+        tests: [not_null]
+      - name: pit_strategy_bucket
+        tests: [not_null]

@@ -1,0 +1,12 @@
+f1_medallion:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: f1_medallion.duckdb
+      threads: 4
+      extensions:
+        - httpfs
+        - parquet
+      settings:
+        TimeZone: UTC
