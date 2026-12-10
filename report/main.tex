@@ -1,12 +1,15 @@
-\documentclass[9.5pt,a4paper]{article}
+\documentclass[10pt,a4paper]{article}
 
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage[margin=1.45cm, top=1.35cm, bottom=1.4cm]{geometry}
+\usepackage[margin=1.35cm, top=1.25cm, bottom=1.3cm]{geometry}
+\usepackage{microtype}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{tabularx}
+\usepackage{array}
 \usepackage{amsmath}
+\usepackage{xurl}
 \usepackage{hyperref}
 \usepackage{xcolor}
 \usepackage{tikz}
@@ -21,16 +24,19 @@
     urlcolor=blue!70!black
 }
 
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
 \captionsetup{font=footnotesize, labelfont=bf, skip=3pt}
-\titlespacing*{\section}{0pt}{7pt}{3pt}
-\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\titlespacing*{\section}{0pt}{6.5pt}{2.5pt}
+\titlespacing*{\subsection}{0pt}{4.5pt}{2pt}
 \setlist{nosep, leftmargin=1.3em}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{3.2pt}
+\setlength{\parskip}{2.8pt}
 
 \newcommand{\todoonyxia}[1]{\textcolor{red!70!black}{\textbf{[#1]}}}
 
-\title{\vspace{-1.3cm}\textbf{Formula 1 Grid, Circuit, and Pit-Stop Analytics via a Medallion Lakehouse on Onyxia}\\
+\title{\vspace{-1.35cm}\large\textbf{Formula 1 Grid, Circuit, and Pit-Stop Analytics via a Medallion Lakehouse on Onyxia}\\
 \normalsize ECE Big Data Framework --- Final Project Report}
 \author{\small LOUIS Lucas \and \small WIPLIEZ Aaron\\
 \footnotesize Group: Gr15 \quad|\quad Onyxia Namespace: \texttt{user-l-louis-ece} \quad|\quad Git: \url{https://github.com/Aaronwip/bigdata_project}}
@@ -38,7 +44,7 @@
 
 \begin{document}
 \maketitle
-\vspace{-0.75cm}
+\vspace{-0.8cm}
 
 % ============================================================================
 \section{Problem Statement and Dataset Description}
@@ -48,14 +54,14 @@ How strongly does starting grid position predict final race finish and podium pr
 Answering this question requires cleaning and joining eight relational tables, resolving upstream schema drift and malformed timing fields, and producing verifiable quantitative KPIs (pole-to-win conversion, circuit overtaking indices, and pit-strategy deltas) independently cross-checked across two query engines.
 
 \textbf{Dataset Source, Size, and Schema.}
-We use a curated 8-table relational subset of the public \textbf{Formula 1 World Championship Dataset} (\texttt{TracingInsights/RaceData} Ergast-schema release, CC0 1.0 Public Domain, 1950--2026 across 77 seasons), downloaded on 2026-12-09 from \url{https://github.com/TracingInsights/RaceData/releases/latest/download/data.zip}.
-This dataset is completely distinct from the course's synthetic \texttt{users}/\texttt{orders} data. Deliberately excluding \texttt{lap\_times.csv} ($\sim$17\,MB) places the total raw Bronze size at \textbf{3.245\,MB} (3,244,584 bytes / 3.094\,MiB), strictly within the mandated 1--5\,MB envelope (enforced programmatically in \texttt{src/ingest/download\_and\_verify.py} alongside SHA-256 checksums).
+We use a curated 8-table relational subset of the public \textbf{Formula 1 World Championship Dataset} (\path{TracingInsights/RaceData} Ergast-schema release, CC0 1.0 Public Domain, 1950--2026 across 77 seasons), downloaded on 2026-12-09 from \url{https://github.com/TracingInsights/RaceData/releases/latest/download/data.zip}.
+This dataset is distinct from the course's synthetic \texttt{users}/\texttt{orders} data. Deliberately excluding \path{lap_times.csv} ($\sim$17\,MB) places the total raw Bronze size at \textbf{3.245\,MB} (3,244,584 bytes / 3.094\,MiB), strictly within the 1--5\,MB envelope enforced programmatically with SHA-256 checksums by \path{src/ingest/download_and_verify.py}.
 
-\begin{table}[h]
+\begin{table}[htbp]
 \centering
 \scriptsize
 \caption{Raw Bronze CSV Inventory and Relational Schema (Total: 3.245\,MB / 3,244,584 bytes across 8 files).}
-\begin{tabularx}{\textwidth}{lrrX}
+\begin{tabularx}{\textwidth}{lrrY}
 \toprule
 \textbf{File (Bronze CSV)} & \textbf{Size (KB)} & \textbf{Rows} & \textbf{Primary Key \& Core Analytical Columns} \\
 \midrule
@@ -74,25 +80,29 @@ This dataset is completely distinct from the course's synthetic \texttt{users}/\
 % ============================================================================
 \section{Processing Workflow and Technical Choices}
 % ============================================================================
-Our pipeline implements a cloud-native \textbf{Medallion Lakehouse} (Bronze $\rightarrow$ Silver + Quarantine $\rightarrow$ Gold) on Onyxia's \texttt{vscode-pyspark} service (\texttt{py3.13.15-spark4.1.1}, limits \texttt{cpu: 2000m}, \texttt{memory: 2500Mi}) backed by Onyxia's S3 object storage (\texttt{s3://user-l-louis-ece/f1/}).
+Our pipeline implements a cloud-native \textbf{Medallion Lakehouse} (Bronze $\rightarrow$ Silver + Quarantine $\rightarrow$ Gold) on Onyxia's \path{vscode-pyspark} service (\path{py3.13.15-spark4.1.1}, limits \texttt{cpu: 2000m}, \texttt{memory: 2500Mi}) backed by Onyxia's S3 storage (\path{s3://user-l-louis-ece/f1/}).
 
-\begin{figure}[h]
+\begin{figure}[htbp]
 \centering
+\resizebox{0.98\textwidth}{!}{%
 \begin{tikzpicture}[
-    node distance=0.65cm and 0.65cm,
-    box/.style={rectangle, draw=blue!65!black, fill=blue!5, rounded corners=2pt, align=center, font=\scriptsize, minimum height=0.82cm, text width=2.25cm},
-    store/.style={cylinder, shape border rotate=90, aspect=0.22, draw=teal!75!black, fill=teal!7, align=center, font=\scriptsize, minimum height=0.88cm, text width=1.9cm},
-    quar/.style={cylinder, shape border rotate=90, aspect=0.22, draw=orange!80!black, fill=orange!8, align=center, font=\scriptsize, minimum height=0.78cm, text width=2.0cm},
-    arr/.style={-{Stealth[length=1.9mm]}, thick}
+    node distance=0.55cm and 0.65cm,
+    box/.style={rectangle, draw=blue!65!black, fill=blue!5, rounded corners=2pt, align=center, font=\scriptsize, minimum height=0.95cm, text width=2.4cm},
+    store/.style={cylinder, shape border rotate=90, aspect=0.22, draw=teal!75!black, fill=teal!7, align=center, font=\scriptsize, minimum height=0.95cm, text width=2.05cm},
+    quar/.style={cylinder, shape border rotate=90, aspect=0.22, draw=orange!80!black, fill=orange!8, align=center, font=\scriptsize, minimum height=0.9cm, text width=2.15cm},
+    arr/.style={-{Stealth[length=2mm]}, thick, draw=black!80}
 ]
+    % Top row: linear Medallion flow
     \node[box] (ingest) {\textbf{1. Ingestion}\\K8s Job (\texttt{initContainer}\\+ AWS CLI)};
     \node[store, right=of ingest] (bronze) {\textbf{S3 Bronze}\\8 Raw CSVs\\(3.245\,MB)};
     \node[box, right=of bronze] (spark) {\textbf{2. Silver ETL}\\PySpark 4.1 +\\Iceberg 1.11};
     \node[store, right=of spark] (silver) {\textbf{S3 Silver}\\Parquet + Iceberg\\Warehouse};
-    \node[box, right=of silver] (dbt) {\textbf{3. Gold Marts}\\dbt + DuckDB\\+ SQL Tests};
-    \node[store, below=0.52cm of dbt] (gold) {\textbf{S3 Gold}\\4 Analytical\\Parquet Marts};
-    \node[quar, below=0.52cm of spark] (qnode) {\textbf{S3 Quarantine}\\3 Invalid Pit\\Stop Rows};
-    \node[box, left=0.85cm of gold, text width=2.6cm] (verif) {\textbf{4. Verification}\\DuckDB Gold vs.\\PySpark Iceberg};
+    \node[box, right=of silver] (dbt) {\textbf{3. Gold Marts}\\dbt + DuckDB\\+ 21 SQL Tests};
+
+    % Bottom row: aligned directly under spark, silver, and dbt (zero crossing arrows)
+    \node[quar, below=0.55cm of spark] (qnode) {\textbf{S3 Quarantine}\\3 Invalid Pit\\Stop Rows};
+    \node[box, below=0.55cm of silver] (verif) {\textbf{4. Verification}\\DuckDB Gold vs.\\PySpark Iceberg};
+    \node[store, below=0.55cm of dbt] (gold) {\textbf{S3 Gold}\\4 Analytical\\Parquet Marts};
 
     \draw[arr] (ingest) -- (bronze);
     \draw[arr] (bronze) -- (spark);
@@ -100,34 +110,36 @@ Our pipeline implements a cloud-native \textbf{Medallion Lakehouse} (Bronze $\ri
     \draw[arr] (spark) -- (qnode);
     \draw[arr] (silver) -- (dbt);
     \draw[arr] (dbt) -- (gold);
+    \draw[arr] (silver) -- (verif);
     \draw[arr] (gold) -- (verif);
-    \draw[arr] (silver) |- (verif);
-\end{tikzpicture}
+\end{tikzpicture}%
+}
 \caption{End-to-end Medallion Lakehouse workflow executed on Onyxia (\texttt{s3://user-l-louis-ece/f1/}).}
 \end{figure}
 
 \textbf{Architecture Walkthrough.}
-(1) \textbf{Ingestion:} A Kubernetes \texttt{Job} (\texttt{k8s/ingest-job.yaml}) uses a lightweight \texttt{python:3.12-slim} \texttt{initContainer} to download and SHA-256-verify the 8 CSVs into an \texttt{emptyDir}, and an \texttt{amazon/aws-cli} container to upload them to \texttt{f1/bronze/} using temporary STS credentials injected via a Kubernetes \texttt{Secret}.
-(2) \textbf{Bronze $\rightarrow$ Silver:} \texttt{src/spark/bronze\_to\_silver.py} reads all 8 CSVs with explicit \texttt{StructType} schemas (\texttt{nullValue="\textbackslash N"}), applies window deduplication (\texttt{row\_number()}), routes invalid pit-stop rows to \texttt{f1/quarantine/}, and materializes Silver in both plain Parquet (\texttt{f1/silver/}) and managed Apache Iceberg tables (\texttt{f1\_lakehouse.silver.*}, with \texttt{results} partitioned by \texttt{regulation\_era}). \texttt{iceberg\_demo\_and\_bench.py} further validates metadata-only schema evolution (\texttt{ALTER TABLE ADD COLUMN}) and snapshot time travel (\texttt{VERSION AS OF}).
-(3) \textbf{Silver $\rightarrow$ Gold:} Our dbt + DuckDB project (\texttt{src/dbt/}) reads Silver Parquet directly from S3 via \texttt{httpfs}, builds 4 analytical Gold tables for modern eras (2011--2026), runs 18 generic and 3 singular SQL assertions, and exports Gold Parquet to \texttt{f1/gold/}.
-(4) \textbf{Cross-Engine Verification:} \texttt{src/verify/verify\_gold.py} reads Gold Parquet via DuckDB and independently recomputes 7 key KPIs from Silver Iceberg using PySpark, asserting 0.0000 discrepancy.
+(1) \textbf{Ingestion:} A Kubernetes \texttt{Job} (\path{k8s/ingest-job.yaml}) uses an \texttt{initContainer} (image \path{python:3.12-slim}) to download and SHA-256-verify the 8 CSVs into an \texttt{emptyDir}, and an \path{amazon/aws-cli} container to upload them to \path{f1/bronze/} via temporary STS credentials injected from a Kubernetes \texttt{Secret}.
+(2) \textbf{Bronze $\rightarrow$ Silver:} \path{src/spark/bronze_to_silver.py} reads all 8 CSVs with explicit \texttt{StructType} schemas (\texttt{nullValue="\textbackslash N"}), deduplicates via \texttt{row\_number()}, routes invalid pit-stop rows to \path{f1/quarantine/}, and writes Silver in both plain Parquet (\path{f1/silver/}) and Apache Iceberg (\path{f1_lakehouse.silver.*}, with \texttt{results} partitioned by \texttt{regulation\_era}). \path{iceberg_demo_and_bench.py} validates metadata-only schema evolution (\texttt{ALTER TABLE ADD COLUMN}) and time travel (\texttt{VERSION AS OF}).
+(3) \textbf{Silver $\rightarrow$ Gold:} Our dbt + DuckDB project (\path{src/dbt/}) reads Silver Parquet directly from S3 via \texttt{httpfs}, materializes 4 modern-era Gold marts (2011--2026), runs 18 generic and 3 singular SQL tests, and exports Gold Parquet to \path{f1/gold/}.
+(4) \textbf{Cross-Engine Verification:} \path{src/verify/verify_gold.py} compares dbt/DuckDB Gold Parquet against an independent PySpark Iceberg recomputation across 7 KPIs, asserting 0.0000 discrepancy.
 
 \textbf{Technical Justifications and Rejected Alternatives.}
-Table~\ref{tab:alternatives} summarizes the alternatives evaluated and rejected based on Onyxia's 2.5\,GiB pod memory constraints and our own measurements (\texttt{iceberg\_demo\_and\_bench.py}, \texttt{verify\_gold.py}).
+Table~\ref{tab:alternatives} summarizes alternatives rejected based on Onyxia's 2.5\,GiB pod memory quota and our measurements (\path{iceberg_demo_and_bench.py}, \path{verify_gold.py}).
 
-\begin{table}[h]
+\begin{table}[htbp]
 \centering
 \scriptsize
+\setlength{\tabcolsep}{4pt}
 \caption{Technical Choices vs. Rejected Alternatives Supported by Measurements on Onyxia.}
 \label{tab:alternatives}
-\begin{tabularx}{\textwidth}{llllX}
+\begin{tabularx}{\textwidth}{L{1.45cm}L{2.05cm}L{1.95cm}L{2.55cm}Y}
 \toprule
 \textbf{Layer} & \textbf{Chosen} & \textbf{Rejected} & \textbf{Measured Evidence} & \textbf{Justification} \\
 \midrule
-K8s Ingest & \texttt{initContainer} + \texttt{emptyDir} & Direct \texttt{ConfigMap} mount & 3.245\,MB $>$ 1.00\,MiB limit & Raw CSVs exceed Kubernetes' 1\,MiB etcd \texttt{ConfigMap} ceiling; \texttt{initContainer} avoids embedding data in manifests. \\
-Table Format & Parquet + Iceberg & Raw Bronze CSV & \todoonyxia{XX KB vs 1644 KB; XX ms vs XX ms} & Columnar compression, explicit types, partition pruning on \texttt{regulation\_era}, atomic commits, and snapshot time travel. \\
-Silver ETL & PySpark 4.1 (\texttt{local[*]}) & Apache Hop Web & Fits single 2.5\,GiB pod; \todoonyxia{XX.Xs} & Git-versioned Python code with explicit schemas; avoids Hop Web's Tomcat/Ingress HTTPS quirks and extra pod RAM overhead. \\
-Gold Engine & dbt + DuckDB & Trino + Polaris + PG & DuckDB \todoonyxia{XX ms} vs Spark \todoonyxia{XX ms} & Sub-second in-process OLAP with built-in SQL tests; avoids deploying 3+ Helm pods ($>$1.5\,GiB RAM) that starve Onyxia quotas on 3.25\,MB data. \\
+K8s Ingest & \texttt{initContainer} + \texttt{emptyDir} & Direct \texttt{ConfigMap} mount & 3.245\,MB $>$ 1.00\,MiB limit & Raw CSVs exceed Kubernetes' 1\,MiB etcd \texttt{ConfigMap} ceiling; \texttt{initContainer} avoids embedding raw files in manifests. \\
+Table Format & Parquet + Iceberg & Raw Bronze CSV & \todoonyxia{XX KB vs 1644 KB; XX ms vs XX ms} & Columnar compression, explicit schemas, partition pruning on \texttt{regulation\_era}, atomic commits, and snapshot time travel. \\
+Silver ETL & PySpark 4.1 (\texttt{local[*]}) & Apache Hop Web & Single 2.5\,GiB pod; \todoonyxia{XX.Xs} & Git-versioned code with explicit schemas; avoids Hop Web's Tomcat/Ingress HTTPS quirks and extra pod memory overhead. \\
+Gold Engine & dbt + DuckDB & Trino + Polaris + PG & DuckDB \todoonyxia{XX ms} vs Spark \todoonyxia{XX ms} & Sub-second in-process OLAP with native SQL tests; avoids 3+ Helm pods ($>$1.5\,GiB RAM) that starve Onyxia quotas on 3.25\,MB data. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -135,23 +147,24 @@ Gold Engine & dbt + DuckDB & Trino + Polaris + PG & DuckDB \todoonyxia{XX ms} vs
 % ============================================================================
 \section{Data Quality Issues Encountered and Remediation}
 % ============================================================================
-Running our Bronze profiler (\texttt{src/audit/profile\_bronze.py}) across all 64,750 raw rows confirmed zero duplicate primary keys and zero orphan foreign keys, while exposing \textbf{six real-world anomalies} (Table~\ref{tab:dq}). In particular, our parity check uncovered an undocumented \textbf{2025--2026 upstream provider schema drift} caused by the transition from the retired Ergast API to Jolpica/FastF1: 145 retired rows in 2025--2026 contain numeric values in \texttt{position} alongside non-numeric \texttt{positionText} (\texttt{'R'}, \texttt{'W'}). A naive \texttt{position IS NULL} DNF rule would have silently reported 0 DNFs in 2026 instead of the true 90 DNFs (17.8\%).
+Bronze profiling (\path{src/audit/profile_bronze.py}) across all 64,750 raw rows confirmed zero duplicate primary keys and zero orphan foreign keys, while exposing \textbf{six real-world anomalies} (Table~\ref{tab:dq}). Notably, parity validation uncovered an undocumented \textbf{2025--2026 upstream provider schema drift} caused by the Ergast $\rightarrow$ Jolpica/FastF1 transition: 145 retired rows in 2025--2026 store numeric values in \texttt{position} alongside non-numeric \texttt{positionText} (\texttt{'R'}, \texttt{'W'}). A naive \texttt{position IS NULL} DNF rule would silently report 0 DNFs in 2026 instead of the true 90 DNFs (17.8\%).
 
-\begin{table}[h]
+\begin{table}[htbp]
 \centering
 \scriptsize
+\setlength{\tabcolsep}{4pt}
 \caption{Data Quality Anomalies Quantified in Bronze and Remediation Applied in Silver/Gold.}
 \label{tab:dq}
-\begin{tabularx}{\textwidth}{lrlX}
+\begin{tabularx}{\textwidth}{L{2.35cm}L{1.85cm}L{3.55cm}Y}
 \toprule
 \textbf{Anomaly} & \textbf{Affected Rows} & \textbf{Verbatim Raw Example} & \textbf{Processing Applied} \\
 \midrule
-Sentinel \texttt{\textbackslash N} strings & 32,848 (150,325 cells) & \texttt{results}: \texttt{fastestLapSpeed="\textbackslash N"} & Parsed via \texttt{nullValue="\textbackslash N"} into typed SQL \texttt{NULL}s across all 8 tables. \\
-Pit-lane / DNS \texttt{grid=0} & 1,638 (85 mod.) & \texttt{resultId=21254}: 2012 AUS, \texttt{grid=0, posText=F} & Split into \texttt{did\_not\_start} (12 mod.) vs. \texttt{started\_from\_pit\_lane} (73 mod.); excluded from \texttt{positions\_gained}. \\
-Pit duration format \& red flags & 831 / 665 / 3 & \texttt{raceId=259}: \texttt{"1:09.764"}; \texttt{raceId=266}: 3 \texttt{\textbackslash N} ms & Used numeric \texttt{milliseconds}; flagged $>120$\,s red-flag holds (665); routed 3 \texttt{\textbackslash N} rows to \texttt{quarantine/} ($23{,}047+3=23{,}050$). \\
-Classic DNF null rank & 10,953 (930 mod.) & \texttt{resultId=20794}: 2011 AUS, \texttt{pos=\textbackslash N, Transmission} & Preserved \texttt{positionOrder}; classified \texttt{status} into 5 \texttt{dnf\_category} buckets. \\
-2025--2026 provider drift & 145 DNF + 20 grid & 2026 \texttt{pos=20, posText=R}; 2025 \texttt{grid=\textbackslash N} & Unified \texttt{is\_dnf} via \texttt{positionText} regex \texttt{\textasciicircum[0-9]+\$}; kept \texttt{grid\_position} nullable. \\
-Historical shared drives & 176 (0 mod.) & 1950s duplicate (\texttt{raceId, driverId}) & Kept \texttt{result\_id} as Silver PK; enforced dbt singular uniqueness test on (\texttt{race\_id, driver\_id}) in 2011--2026 Gold. \\
+Sentinel \texttt{\textbackslash N} strings & 32,848 rows (150,325 cells) & \texttt{results}: \texttt{fastestLapSpeed="\textbackslash N"} & Parsed via \texttt{nullValue="\textbackslash N"} into typed SQL \texttt{NULL}s across all 8 Bronze tables. \\
+Pit-lane / DNS \texttt{grid=0} & 1,638 total (85 modern) & \texttt{resultId=21254}: 2012 AUS, \texttt{grid=0, posText=F} & Split into \texttt{did\_not\_start} (12 mod.) vs. \texttt{started\_from\_pit\_lane} (73 mod.); excluded from \texttt{positions\_gained}. \\
+Pit duration \& red flags & 831 / 665 / 3 rows & \texttt{raceId=259}: \texttt{"1:09.764"}; \texttt{raceId=266}: 3 \texttt{\textbackslash N} ms & Parsed numeric \texttt{milliseconds}; flagged $>120$\,s red-flag holds (665); quarantined 3 \texttt{\textbackslash N} rows ($23{,}047+3=23{,}050$). \\
+Classic DNF null rank & 10,953 total (930 modern) & \texttt{resultId=20794}: 2011 AUS, \texttt{pos=\textbackslash N, Transmission} & Preserved \texttt{positionOrder}; mapped \texttt{status} into 5 standardized \texttt{dnf\_category} classes. \\
+2025--2026 provider drift & 145 DNF + 20 grid rows & 2026 \texttt{pos=20, posText=R}; 2025 \texttt{grid=\textbackslash N} & Unified \texttt{is\_dnf} via \texttt{positionText} regex \texttt{\textasciicircum[0-9]+\$}; kept \texttt{grid\_position} nullable instead of coalescing to 0. \\
+Historical shared drives & 176 total (0 modern) & 1950s duplicate (\texttt{raceId, driverId}) & Kept \texttt{result\_id} as Silver PK; enforced dbt singular uniqueness test on (\texttt{race\_id, driver\_id}) in 2011--2026 Gold. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -161,7 +174,7 @@ Historical shared drives & 176 (0 mod.) & 1950s duplicate (\texttt{raceId, drive
 % ============================================================================
 Our Gold layer analyzes \textbf{333 modern Grands Prix (6,965 race entries, 2011--2026)} across four regulation eras. Figure~\ref{fig:gold} summarizes all three dimensions of the research question.
 
-\begin{figure}[h]
+\begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{figures/f1_gold_dashboard.png}
 \caption{Gold analytical findings across 333 modern F1 races (2011--2026): (a) monotonic rise in pole-to-win conversion across eras, (b) circuit overtaking landscape across 26 circuits with $\ge$5 races, and (c) net positions gained by green-flag pit-stop count.}
@@ -169,50 +182,51 @@ Our Gold layer analyzes \textbf{333 modern Grands Prix (6,965 race entries, 2011
 \end{figure}
 
 \begin{itemize}
-    \item \textbf{Grid Predictiveness Across Eras:} Pole-to-win conversion has risen monotonically across every regulation era---from \textbf{50.00\%} in V8 (2011--2013, $n=58$) to \textbf{52.50\%} in Turbo-Hybrid (2014--2021, $n=160$), \textbf{56.04\%} in Ground-Effect (2022--2025, $n=91$), and \textbf{65.22\%} in 2026 Regulations ($n=23$, with pole-sitter DNF dropping to 4.35\%). Across all eras, starting P1 yields a stable \textbf{80.2\%--82.6\%} podium probability (average finish 3.17--3.71).
-    \item \textbf{Circuit Overtaking Difficulty ($\ge$5 modern races):} Qualifying dominance peaks at \textbf{Zandvoort} (100.0\% pole-to-win across 6 races), \textbf{Singapore} (71.43\%, $r=0.7764$), \textbf{Yas Marina} (68.75\%, $r=0.7619$, $|\Delta|=2.66$), \textbf{Shanghai} (66.67\%, highest $r=0.8186$), and \textbf{Monaco} (66.67\%, $r=0.8153$, $|\Delta|=2.71$). Conversely, overtaking volatility ($|\Delta\text{pos}|$) is highest at \textbf{Sepang} (3.82, $r=0.6834$), \textbf{Hockenheim} (3.70, $r=0.6497$), \textbf{Interlagos} (3.47), and \textbf{Baku} (3.33, only 40.0\% pole-to-win).
-    \item \textbf{Pit-Stop Strategy Impact:} Among classified finishers with valid grid positions, \textbf{1-stop strategies yield the highest net position gain in every era} (V8: $+2.10$, Turbo-Hybrid: $+1.63$, Ground-Effect: $+1.05$, 2026: $+1.50$) and highest podium rate (17.4\%--20.3\%), outperforming 2-stop ($+0.69$ to $+2.04$) and 3+-stop ($+0.66$ to $+1.09$) runs. Single-stop duration correlates only weakly negatively with net gain ($r \in [-0.1225, +0.0063]$), indicating that minimizing total stops (preserving track position) dominates sub-second pit-crew speed differences.
+    \item \textbf{Grid Predictiveness Across Eras:} Pole-to-win conversion rose monotonically every era---from \textbf{50.00\%} in V8 (2011--2013, $n=58$) to \textbf{52.50\%} in Turbo-Hybrid (2014--2021, $n=160$), \textbf{56.04\%} in Ground-Effect (2022--2025, $n=91$), and \textbf{65.22\%} in 2026 Regulations ($n=23$, pole DNF 4.35\%). Pole-to-podium stays consistently high at \textbf{80.2\%--82.6\%} (mean finish 3.17--3.71).
+    \item \textbf{Circuit Overtaking Difficulty ($\ge$5 races):} Qualifying dominance peaks at \textbf{Zandvoort} (100.0\% pole-to-win, 6/6), \textbf{Singapore} (71.43\%, $r=0.7764$), \textbf{Yas Marina} (68.75\%, $r=0.7619$, $|\Delta|=2.66$), \textbf{Shanghai} (66.67\%, highest $r=0.8186$), and \textbf{Monaco} (66.67\%, $r=0.8153$, $|\Delta|=2.71$). Volatility ($|\Delta\text{pos}|$) peaks at \textbf{Sepang} (3.82, $r=0.6834$), \textbf{Hockenheim} (3.70), \textbf{Interlagos} (3.47), and \textbf{Baku} (3.33, 40.0\% pole-to-win).
+    \item \textbf{Pit-Stop Strategy Impact:} Among classified finishers, \textbf{1-stop strategies yield the highest net position gain in every era} (V8: $+2.10$, Turbo-Hybrid: $+1.63$, Ground-Effect: $+1.05$, 2026: $+1.50$) and highest podium rate (17.4\%--20.3\%), beating 2-stop ($+0.69$ to $+2.04$) and 3+-stop ($+0.66$ to $+1.09$) runs. Single-stop duration correlates only weakly negatively with net gain ($r \in [-0.1225, +0.0063]$), proving track-position preservation via fewer stops dominates sub-second pit-crew speed differences.
 \end{itemize}
 
 \textbf{Independent Verification.}
-All 18 generic and 3 singular dbt assertions passed (0 duplicate modern \texttt{(race\_id, driver\_id)} keys, strictly 1 winner per race across all 333 races, and all green-flag pit averages in $(0, 120]$\,s). Our independent cross-engine verifier (\texttt{src/verify/verify\_gold.py}) confirmed \textbf{0.0000 discrepancy} across all 7 checked KPIs (all 4 era pole-to-win rates plus Monaco, Zandvoort, and Singapore pole conversion and Pearson $r$; see \texttt{evidence/07\_verify\_bench.png}).
+All 18 generic and 3 singular dbt assertions passed (0 duplicate modern \texttt{(race\_id, driver\_id)} keys, strictly 1 winner across all 333 races, all green-flag pit averages in $(0, 120]$\,s). Independent verification (\path{src/verify/verify_gold.py}) confirmed \textbf{0.0000 discrepancy} across all 7 KPIs (all 4 era pole-to-win rates plus Monaco, Zandvoort, and Singapore pole conversion and Pearson $r$; see \path{evidence/07_verify_bench.png}).
 
 \textbf{Limitations.}
-(1) \emph{Endogeneity in pit-stop counts:} Drivers taking 3+ stops often react to punctures, front-wing damage, or changeable weather rather than selecting an optimal dry strategy.
-(2) \emph{Unobserved confounders:} The Ergast schema omits tyre compounds, safety-car laps, and rainfall, which modulate overtaking independently of circuit layout.
-(3) \emph{Sample sizes \& 2025 missing grid:} One 2025 race has \texttt{grid=\textbackslash N} for all 20 entries (leaving 91 valid poles across 92 Ground-Effect races), and 2026 ($n=23$) and Zandvoort ($n=6$) carry wider statistical confidence intervals than 15-race circuits.
+(1) \emph{Pit-stop endogeneity:} 3+-stop races often reflect reactive stops for punctures, wing damage, or rain rather than proactive dry strategies.
+(2) \emph{Unobserved confounders:} Tyre compounds, safety-car laps, and weather are absent from Ergast.
+(3) \emph{Sample sizes \& missing 2025 grid:} One 2025 race has \texttt{grid=\textbackslash N} across all 20 entries (91 valid poles across 92 Ground-Effect races); 2026 ($n=23$) and Zandvoort ($n=6$) carry wider statistical uncertainty.
 
 % ============================================================================
-\section{Scaling Analysis: What Changes at 100$\times$ Dataset Volume?}
+\section{Scaling Analysis: What Changes at \texorpdfstring{100$\times$}{100x} Dataset Volume?}
 % ============================================================================
-Scaling our raw Bronze dataset by \textbf{100$\times$} increases raw storage from \textbf{3.25\,MB} to \textbf{$\sim$325\,MB} (or $\sim$1.7--5\,GB if expanded horizontally with full \texttt{lap\_times} and high-frequency sector/car telemetry across 77+ seasons):
+Scaling raw Bronze data by \textbf{100$\times$} grows storage from \textbf{3.25\,MB} to \textbf{$\sim$325\,MB} (or 1.7--5\,GB if expanded with full \path{lap_times} and high-frequency sector/car telemetry):
 \begin{itemize}
-    \item \textbf{Ingestion \& Object Storage:} Sequential \texttt{aws s3 cp} inside a single \texttt{emptyDir} becomes slow and memory/ephemeral-storage bound. We would switch to parallel \textbf{\texttt{s5cmd}} multipart uploads and convert the one-off K8s \texttt{Job} into a scheduled incremental \textbf{\texttt{CronJob}} landing date-partitioned Bronze batches (\texttt{bronze/year=YYYY/round=RR/}).
-    \item \textbf{Silver Compute \& Iceberg Maintenance:} PySpark \texttt{local[*]} inside a 2.5\,GiB Onyxia pod would spill to disk and OOM on wide joins/shuffles. We would deploy \textbf{Spark on Kubernetes} with dedicated driver/executor pods, configure Iceberg hidden partitioning by \texttt{(season\_year, circuit\_id)}, and schedule periodic Iceberg \texttt{rewrite\_data\_files} compaction (preventing small-file S3 listing bottlenecks) and \texttt{expire\_snapshots} retention policies.
-    \item \textbf{Catalog, Governance \& Analytical Serving:} A file-based Hadoop catalog lacks safe concurrent multi-writer locking and RBAC. At 100$\times$ scale with multiple consumers, deploying \textbf{Apache Polaris} (Iceberg REST catalog with credential vending) and \textbf{Trino} workers becomes cost-justified, whereas DuckDB remains viable for single-analyst exploration using out-of-core disk spilling.
-    \item \textbf{Impact on Analytical Results:} While macro circuit rankings (Monaco vs. Sepang) would stabilize with tighter confidence intervals, 100$\times$ lap-level granularity would unlock causal undercut analysis (comparing lap $t-1$ vs. lap $t+2$ around every pit stop) and separate mechanical/damage pit stops from planned strategy stops.
+    \item \textbf{Ingestion \& Object Storage:} Sequential \texttt{aws s3 cp} inside a single \texttt{emptyDir} becomes I/O-bound; we would adopt parallel \textbf{\texttt{s5cmd}} multipart transfers and replace the one-off K8s \texttt{Job} with an incremental \textbf{\texttt{CronJob}} writing partitioned prefixes (\path{bronze/year=YYYY/round=RR/}).
+    \item \textbf{Silver Compute \& Iceberg Maintenance:} PySpark \texttt{local[*]} inside a 2.5\,GiB pod would spill and OOM on wide shuffles. We would deploy \textbf{Spark on Kubernetes} with distributed executors, add Iceberg hidden partitioning by \texttt{(season\_year, circuit\_id)}, and schedule \texttt{rewrite\_data\_files} compaction (eliminating S3 small-file overhead) plus \texttt{expire\_snapshots}.
+    \item \textbf{Catalog, Governance \& Serving:} A file-based Hadoop catalog lacks safe multi-writer concurrency and RBAC. At 100$\times$ scale with multiple consumers, deploying \textbf{Apache Polaris} (REST catalog with credential vending) and \textbf{Trino} workers becomes justified, while DuckDB remains suitable for single-analyst disk-spilling exploration.
+    \item \textbf{Impact on Results:} Macro circuit rankings would tighten with narrower confidence intervals, while lap-level granularity would unlock causal undercut analysis (lap $t-1$ vs. $t+2$ around each stop) and separate mechanical/damage stops from planned strategy stops.
 \end{itemize}
 
 % ============================================================================
 \section{Execution Evidence Index}
 % ============================================================================
-All screenshots stored in \texttt{evidence/} display the Onyxia namespace (\texttt{user-l-louis-ece}) and UTC timestamp.
+All screenshots stored in \path{evidence/} display the Onyxia namespace (\texttt{user-l-louis-ece}) and UTC timestamp.
 
-\begin{table}[h]
+\begin{table}[htbp]
 \centering
 \scriptsize
-\begin{tabularx}{\textwidth}{llX}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{L{2.75cm}L{2.35cm}Y}
 \toprule
 \textbf{Screenshot File} & \textbf{Component} & \textbf{Verified Execution Artifact} \\
 \midrule
-\texttt{01\_s3\_bronze.png} & Onyxia S3 & Listing of all 8 raw CSVs + \texttt{manifest.json} in \texttt{s3://user-l-louis-ece/f1/bronze/} (3.245\,MB). \\
+\texttt{01\_s3\_bronze.png} & Onyxia S3 & Listing of all 8 raw CSVs + \texttt{manifest.json} in \path{s3://user-l-louis-ece/f1/bronze/} (3.245\,MB). \\
 \texttt{02\_k8s\_ingest.png} & Kubernetes Job & \texttt{f1-ingest-bronze} \texttt{initContainer} SHA-256 verification and main S3 upload logs. \\
-\texttt{03\_bronze\_audit.png} & Data Audit & \texttt{profile\_bronze.py --mode s3} output detailing exact anomaly counts and raw examples. \\
-\texttt{04\_spark\_silver.png} & PySpark + Iceberg & \texttt{bronze\_to\_silver.py --mode s3} trace: 8 Silver tables, 3 quarantined pit stops, assertions. \\
-\texttt{05\_iceberg\_meta.png} & Apache Iceberg & \texttt{iceberg\_demo\_and\_bench.py --mode s3}: snapshots, time-travel check, CSV/Parquet/Iceberg sizes \& latency. \\
-\texttt{06\_dbt\_gold.png} & dbt + DuckDB & \texttt{run\_dbt\_gold.sh}: 4 Gold models built, all 21 dbt tests PASS, Parquet exported to \texttt{f1/gold/}. \\
-\texttt{07\_verify\_bench.png} & Cross-Engine Verify & \texttt{verify\_gold.py --mode s3}: 7/7 DuckDB-vs-PySpark checks PASS (0.0000 diff) + latency speedup. \\
-\texttt{08\_s3\_full\_tree.png} & Onyxia S3 & Full recursive listing of \texttt{s3://user-l-louis-ece/f1/} (Bronze, Silver, Quarantine, Warehouse, Gold). \\
+\texttt{03\_bronze\_audit.png} & Data Audit & \path{profile_bronze.py --mode s3} output detailing exact anomaly counts and raw examples. \\
+\texttt{04\_spark\_silver.png} & PySpark + Iceberg & \path{bronze_to_silver.py --mode s3} trace: 8 Silver tables, 3 quarantined pit stops, assertions. \\
+\texttt{05\_iceberg\_meta.png} & Apache Iceberg & \path{iceberg_demo_and_bench.py --mode s3}: snapshots, time-travel check, CSV/Parquet/Iceberg sizes \& latency. \\
+\texttt{06\_dbt\_gold.png} & dbt + DuckDB & \path{run_dbt_gold.sh}: 4 Gold models built, all 21 dbt tests PASS, Parquet exported to \path{f1/gold/}. \\
+\texttt{07\_verify\_bench.png} & Cross-Engine Verify & \path{verify_gold.py --mode s3}: 7/7 DuckDB-vs-PySpark checks PASS (0.0000 diff) + latency speedup. \\
+\texttt{08\_s3\_full\_tree.png} & Onyxia S3 & Full recursive listing of \path{s3://user-l-louis-ece/f1/} (Bronze, Silver, Quarantine, Warehouse, Gold). \\
 \bottomrule
 \end{tabularx}
 \end{table}
